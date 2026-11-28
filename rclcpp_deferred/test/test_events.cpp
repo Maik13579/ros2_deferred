@@ -27,9 +27,9 @@ protected:
     } else
 #endif
     {
-      using namespace rclcpp::experimental::executors;
-      events = std::make_unique<EventsExecutor>(std::make_unique<SimpleEventsQueue>(), false,
-        executor_options);
+      // Both APIs default to the initialized global context, SimpleEventsQueue
+      // and shared-thread timers, despite their different argument ordering.
+      events = std::make_unique<rclcpp::experimental::executors::EventsExecutor>();
     }
     events->add_node(node);
   }

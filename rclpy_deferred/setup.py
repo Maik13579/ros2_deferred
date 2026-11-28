@@ -13,5 +13,5 @@ setup(
     install_requires=['setuptools'], zip_safe=False,
     maintainer='Maik Knof', maintainer_email='maik.knof@gmx.de',
     description='Deferred callbacks and tasks on existing ROS 2 Python executors.',
-    license='Apache-2.0', tests_require=['pytest'],
+    license='Apache-2.0', extras_require={'test': ['pytest']},
 )
