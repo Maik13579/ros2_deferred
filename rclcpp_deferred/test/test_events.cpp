@@ -1,0 +1,168 @@
+// Copyright 2026 Maik Knof
+// SPDX-License-Identifier: Apache-2.0
+#include "test_support.hpp"
+#include <atomic>
+#include <vector>
+#include <rclcpp/experimental/executors/events_executor/events_executor.hpp>
+#if __has_include(<rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp>)
+#include <rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp>
+#define DEFERRED_HAS_EVENTS_CBG
+#endif
+
+class EventTest : public DeferredTest, public ::testing::WithParamInterface<bool>
+{
+protected:
+  void SetUp() override
+  {
+    DeferredTest::SetUp();
+    executor->remove_node(node);
+#ifdef DEFERRED_HAS_EVENTS_CBG
+    if (GetParam()) {
+      events = std::make_unique<rclcpp::executors::EventsCBGExecutor>(executor_options, 4);
+    } else
+#endif
+    {
+      using namespace rclcpp::experimental::executors;
+      events = std::make_unique<EventsExecutor>(std::make_unique<SimpleEventsQueue>(), false,
+        executor_options);
+    }
+    events->add_node(node);
+  }
+  void TearDown() override
+  {
+    events->remove_node(node);
+    events.reset();
+    DeferredTest::TearDown();
+  }
+  template<class Predicate>
+  bool spin_events(Predicate predicate)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {events->spin_once(20ms);}
+    return predicate();
+  }
+  std::unique_ptr<rclcpp::Executor> events;
+};
+
+TEST_P(EventTest, BurstFifoTypedMoveOnlyArgumentsAndFutureResults)
+{
+  events->remove_node(node);
+  std::vector<int> order;
+  auto callback = rd::create_deferred_callback<int>(node, [&](int value) {order.push_back(value);});
+  for (int i = 0; i < 200; ++i) {ASSERT_TRUE(callback->post(i));}
+  auto tasks = rd::create_deferred_executor(node);
+  auto result = tasks->submit([value = std::make_unique<int>(42)]() {return *value;});
+  auto argument = tasks->submit([](std::unique_ptr<int> p) {return p;}, std::make_unique<int>(7));
+  events->add_node(node);  // Deliver work queued before listener registration.
+  ASSERT_TRUE(spin_events([&]() {
+    return order.size() == 200 && result.wait_for(0s) == std::future_status::ready &&
+           argument.wait_for(0s) == std::future_status::ready;
+  }));
+  for (int i = 0; i < 200; ++i) {EXPECT_EQ(order[i], i);}
+  EXPECT_EQ(result.get(), 42);
+  EXPECT_EQ(*argument.get(), 7);
+}
+
+TEST_P(EventTest, OverflowClearCloseAndExceptionFutures)
+{
+  for (auto policy : {rd::OverflowPolicy::DropOldest, rd::OverflowPolicy::DropNewest,
+      rd::OverflowPolicy::KeepLatest})
+  {
+    auto tasks = rd::create_deferred_executor(node, nullptr, {policy, 1});
+    auto first = tasks->submit([]() {return 1;});
+    auto second = tasks->submit([]() {return 2;});
+    ASSERT_TRUE(spin_events([&]() {
+      return first.wait_for(0s) == std::future_status::ready &&
+             second.wait_for(0s) == std::future_status::ready;
+    }));
+    if (policy == rd::OverflowPolicy::DropNewest) {
+      EXPECT_EQ(first.get(), 1);
+      EXPECT_THROW(second.get(), rd::TaskRejected);
+    } else {
+      EXPECT_THROW(first.get(), rd::TaskCancelled);
+      EXPECT_EQ(second.get(), 2);
+    }
+    auto cleared = tasks->submit([]() {});
+    EXPECT_EQ(tasks->clear(), 1u);
+    EXPECT_THROW(cleared.get(), rd::TaskCancelled);
+    auto error = tasks->submit([]() {throw std::logic_error("error");});
+    ASSERT_TRUE(spin_events([&]() {return error.wait_for(0s) == std::future_status::ready;}));
+    EXPECT_THROW(error.get(), std::logic_error);
+    auto closed = tasks->submit([]() {});
+    tasks->close();
+    EXPECT_THROW(closed.get(), rd::TaskCancelled);
+    EXPECT_FALSE(tasks->post([]() {}));
+  }
+}
+
+TEST_P(EventTest, ExternalSubmissionRecursionAndSwitchBackToWaitSets)
+{
+  auto tasks = rd::create_deferred_executor(node);
+  std::atomic<int> count{0};
+  std::promise<void> completed;
+  auto done = completed.get_future();
+  std::function<void()> recursive;
+  recursive = [&]() {
+    if (++count < 100) {tasks->post(recursive);}
+    else {completed.set_value();}
+  };
+  {
+    SpinThread spinning(*events);
+    std::thread producer([&]() {tasks->post(recursive);});
+    producer.join();
+    EXPECT_EQ(done.wait_for(5s), std::future_status::ready);
+  }
+  events->remove_node(node);
+  executor->add_node(node);
+  auto last = tasks->submit([]() {return 42;});
+  ASSERT_TRUE(spin_until([&]() {return last.wait_for(0s) == std::future_status::ready;}));
+  EXPECT_EQ(last.get(), 42);
+  executor->remove_node(node);
+  events->add_node(node);
+}
+
+TEST_P(EventTest, CloseDuringExecutionCancelsPendingAndPreservesRunningResult)
+{
+  auto tasks = rd::create_deferred_executor(node);
+  std::promise<void> entered;
+  auto started = entered.get_future();
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  auto running = tasks->submit([&]() {entered.set_value(); return gate.wait_for(3s);});
+  auto pending = tasks->submit([]() {});
+  {
+    SpinThread spinning(*events);
+    ASSERT_EQ(started.wait_for(5s), std::future_status::ready);
+    tasks->close();
+    EXPECT_THROW(pending.get(), rd::TaskCancelled);
+    tasks.reset();
+    release.set_value();
+    ASSERT_EQ(running.wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(running.get(), std::future_status::ready);
+  }
+}
+
+#ifdef DEFERRED_HAS_EVENTS_CBG
+TEST_P(EventTest, ReentrantGroupOverlapsOnCallbackGroupEventsExecutor)
+{
+  if (!GetParam()) {return;}  // The legacy events executor is single-threaded.
+  auto group = node->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
+  auto tasks = rd::create_deferred_executor(node, group);
+  std::promise<void> entered;
+  auto started = entered.get_future();
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  auto running = tasks->submit([&]() {entered.set_value(); return gate.wait_for(3s);});
+  {
+    SpinThread spinning(*events);
+    ASSERT_EQ(started.wait_for(5s), std::future_status::ready);
+    auto second = tasks->submit([&]() {release.set_value();});
+    ASSERT_EQ(running.wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(running.get(), std::future_status::ready);
+    EXPECT_EQ(second.wait_for(5s), std::future_status::ready);
+  }
+}
+INSTANTIATE_TEST_SUITE_P(EventExecutors, EventTest, ::testing::Values(false, true));
+#else
+INSTANTIATE_TEST_SUITE_P(EventExecutors, EventTest, ::testing::Values(false));
+#endif

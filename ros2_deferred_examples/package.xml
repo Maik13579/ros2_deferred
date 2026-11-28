@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ros2_deferred_examples</name>
+  <version>0.1.0</version>
+  <description>Executable C++ and Python examples for ros2_deferred.</description>
+  <maintainer email="maik.knof@gmx.de">Maik Knof</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp_deferred</depend>
+  <exec_depend>rclpy_deferred</exec_depend>
+  <depend>rclcpp</depend>
+  <exec_depend>rclpy</exec_depend>
+  <test_depend>ament_cmake_test</test_depend>
+  <test_depend>python3</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

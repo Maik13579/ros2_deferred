@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.16)
+project(ros2_deferred_examples VERSION 0.1.0)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp_deferred REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(Threads REQUIRED)
+add_executable(deferred_cpp src/deferred_cpp.cpp)
+target_link_libraries(deferred_cpp PRIVATE rclcpp_deferred::rclcpp_deferred Threads::Threads)
+add_executable(class_node_cpp src/class_node_cpp.cpp)
+target_link_libraries(class_node_cpp PRIVATE rclcpp_deferred::rclcpp_deferred)
+add_executable(result_cpp src/result_cpp.cpp)
+target_link_libraries(result_cpp PRIVATE rclcpp_deferred::rclcpp_deferred)
+install(TARGETS deferred_cpp class_node_cpp result_cpp DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/deferred_python.py DESTINATION lib/${PROJECT_NAME} RENAME deferred_python)
+install(PROGRAMS scripts/class_node_python.py DESTINATION lib/${PROJECT_NAME} RENAME class_node_python)
+install(PROGRAMS scripts/result_python.py DESTINATION lib/${PROJECT_NAME} RENAME result_python)
+install(FILES ../LICENSE DESTINATION share/${PROJECT_NAME})
+if(BUILD_TESTING)
+  find_package(ament_cmake_test REQUIRED)
+  ament_add_test(cpp_example COMMAND $<TARGET_FILE:deferred_cpp> TIMEOUT 15 GENERATE_RESULT_FOR_RETURN_CODE_ZERO)
+  ament_add_test(cpp_class_example COMMAND $<TARGET_FILE:class_node_cpp> TIMEOUT 15 GENERATE_RESULT_FOR_RETURN_CODE_ZERO)
+  ament_add_test(cpp_result_example COMMAND $<TARGET_FILE:result_cpp>
+    TIMEOUT 15 GENERATE_RESULT_FOR_RETURN_CODE_ZERO)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  ament_add_test(python_example COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/deferred_python.py TIMEOUT 15 GENERATE_RESULT_FOR_RETURN_CODE_ZERO)
+  ament_add_test(python_class_example COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/class_node_python.py TIMEOUT 15 GENERATE_RESULT_FOR_RETURN_CODE_ZERO)
+  ament_add_test(python_result_example COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/result_python.py
+    TIMEOUT 15 GENERATE_RESULT_FOR_RETURN_CODE_ZERO)
+endif()
+ament_package()

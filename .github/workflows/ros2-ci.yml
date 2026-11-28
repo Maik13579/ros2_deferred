@@ -1,0 +1,50 @@
+name: Build and run ROS 2 tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        rosdistro: [jazzy, lyrical]
+
+    runs-on: ubuntu-latest
+
+    container:
+      image: ros:${{ matrix.rosdistro }}-ros-base
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/ros2_deferred
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          rosdep update
+          rosdep install --from-paths src --ignore-src -r -y --rosdistro ${{ matrix.rosdistro }}
+
+      - name: Build
+        shell: bash
+        run: |
+          source /opt/ros/${{ matrix.rosdistro }}/setup.bash
+          colcon build \
+            --base-paths src \
+            --packages-select rclcpp_deferred rclpy_deferred ros2_deferred_examples \
+            --event-handlers console_direct+ \
+            --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+      - name: Test
+        shell: bash
+        run: |
+          source /opt/ros/${{ matrix.rosdistro }}/setup.bash
+          colcon test \
+            --base-paths src \
+            --packages-select rclcpp_deferred rclpy_deferred ros2_deferred_examples \
+            --event-handlers console_direct+
+          colcon test-result --test-result-base build --verbose
