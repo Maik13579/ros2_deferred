@@ -3,6 +3,7 @@
 #include "test_support.hpp"
 #include <atomic>
 #include <vector>
+#include <rclcpp/contexts/default_context.hpp>
 #include <rclcpp/experimental/executors/events_executor/events_executor.hpp>
 #if __has_include(<rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp>)
 #include <rclcpp/executors/events_cbg_executor/events_cbg_executor.hpp>
@@ -14,7 +15,10 @@ class EventTest : public DeferredTest, public ::testing::WithParamInterface<bool
 protected:
   void SetUp() override
   {
-    DeferredTest::SetUp();
+    // Some EventsCBGExecutor versions default-construct their Executor base,
+    // which uses the global context even when options specify another one.
+    // Initialize and share that context for every event-executor variant.
+    set_up(rclcpp::contexts::get_global_default_context());
     executor->remove_node(node);
 #ifdef DEFERRED_HAS_EVENTS_CBG
     if (GetParam()) {
@@ -30,8 +34,11 @@ protected:
   }
   void TearDown() override
   {
-    events->remove_node(node);
-    events.reset();
+    // GTest still calls TearDown if constructing the executor in SetUp throws.
+    if (events) {
+      events->remove_node(node);
+      events.reset();
+    }
     DeferredTest::TearDown();
   }
   template<class Predicate>
@@ -43,6 +50,14 @@ protected:
   }
   std::unique_ptr<rclcpp::Executor> events;
 };
+
+TEST_P(EventTest, CleanupWithoutEventExecutorIsSafe)
+{
+  events->remove_node(node);
+  events.reset();
+  // Exercise the null-executor state left by a failed SetUp; TearDown must
+  // still release the node, the original executor and the shared context.
+}
 
 TEST_P(EventTest, BurstFifoTypedMoveOnlyArgumentsAndFutureResults)
 {
