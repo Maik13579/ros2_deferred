@@ -123,14 +123,19 @@ TEST_P(EventTest, BurstFifoTypedMoveOnlyArgumentsAndFutureResults)
   auto tasks = rd::create_deferred_executor(node);
   auto result = tasks->submit([value = std::make_unique<int>(42)]() {return *value;});
   auto argument = tasks->submit([](std::unique_ptr<int> p) {return p;}, std::make_unique<int>(7));
+  auto bound = rd::create_deferred_callback<std::unique_ptr<int>>(
+    node, [](std::unique_ptr<int> value) {return value;});
+  auto bound_result = bound->submit(std::make_unique<int>(21));
   events->add_node(node);  // Deliver work queued before listener registration.
   ASSERT_TRUE(spin_events([&]() {
     return order.size() == 200 && result.wait_for(0s) == std::future_status::ready &&
-           argument.wait_for(0s) == std::future_status::ready;
+           argument.wait_for(0s) == std::future_status::ready &&
+           bound_result.wait_for(0s) == std::future_status::ready;
   }));
   for (int i = 0; i < 200; ++i) {EXPECT_EQ(order[i], i);}
   EXPECT_EQ(result.get(), 42);
   EXPECT_EQ(*argument.get(), 7);
+  EXPECT_EQ(*bound_result.get(), 21);
 }
 
 TEST_P(EventTest, OverflowClearCloseAndExceptionFutures)

@@ -39,8 +39,8 @@ def main(args=None):
         producer.join()
         latest.post(lambda: None)
         latest.post(lambda: None)
-        # Unlike DeferredCallback.submit (completion only), this future contains
-        # the lambda's returned integer. It becomes ready when ROS runs the task.
+        # Choose the callable for this task at submission. Its future contains
+        # the returned integer; bound callbacks preserve results in the same way.
         result = tasks.submit(lambda value: value * 2, 21)
         deadline = monotonic() + 5.0
         while monotonic() < deadline and any(

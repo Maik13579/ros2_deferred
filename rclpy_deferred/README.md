@@ -11,35 +11,35 @@ Use `DeferredCallback` when the same function handles each invocation: processin
 frames, applying updates or handling events from an external producer. Bind the
 function once; later submissions supply only its arguments.
 
-Use `DeferredExecutor` for varied tasks or whenever you need a callable's return
-value. Each submission supplies the function to run.
+Use `DeferredExecutor` for varied tasks. Each submission supplies the function
+to run. Both APIs preserve return values through `submit()`.
 
 | Operation | `DeferredCallback(node, process)` | `DeferredExecutor(node)` |
 |---|---|---|
 | Function selection | `process` is bound at construction | Choose a callable on every submission |
 | Fire and forget | `callback.post(*args, **kwargs)` | `tasks.post(function, *args, **kwargs)` |
-| Future | `callback.submit(...)` reports completion with `None` | `tasks.submit(function, ...)` preserves the function's return value |
+| Future | `callback.submit(...)` preserves the callback's return value | `tasks.submit(function, ...)` preserves the function's return value |
 
 Given an existing ROS node named `node`:
 
 ```python
 from rclpy_deferred import DeferredCallback, DeferredExecutor
 
-def process(identifier: int, *, name: str) -> None:
-    print(identifier, name)
+def process(identifier: int, *, name: str) -> str:
+    return f'{name}: {identifier}'
 
 def calculate(value: int) -> int:
     return value * 2
 
 callback = DeferredCallback(node, process)
-completion = callback.submit(42, name='example')  # Schedules process(...).
+description = callback.submit(42, name='example')  # Schedules process(...).
 
 tasks = DeferredExecutor(node)
 answer = tasks.submit(calculate, 21)  # Schedules calculate(21).
 
 # After the application's ROS executor has executed both invocations:
-completion.result()  # None: callback completion only.
-answer.result()      # 42: the task's return value.
+description.result()  # 'example: 42': the predefined callback's return value.
+answer.result()       # 42: the task's return value.
 ```
 
 Both use the same scheduling machinery and callback-group rules.
@@ -50,7 +50,8 @@ The application still creates and spins its `SingleThreadedExecutor` or
 ## DeferredCallback
 
 `DeferredCallback` stores a predefined callback. `ParamSpec` preserves its
-positional and keyword parameter types for static analysis and IDE completion.
+positional and keyword parameter types; a return type variable preserves its
+result type as `SubmissionFuture[R]` for static analysis and IDE completion.
 The package includes a `py.typed` marker. Runtime argument validation follows
 normal Python invocation rules.
 
@@ -60,18 +61,19 @@ from rclpy_deferred import DeferredCallback
 
 group = MutuallyExclusiveCallbackGroup()
 
-def process(identifier: int, *, name: str) -> None:
-    print(identifier, name)
+def process(identifier: int, *, name: str) -> str:
+    return f'{name}: {identifier}'
 
 callback = DeferredCallback(node=node, callback=process, callback_group=group)
 accepted = callback.post(42, name='example')
-completion = callback.submit(43, name='next')
+result = callback.submit(43, name='next')  # SubmissionFuture[str]
 ```
 
 Zero arguments and any number of positional and keyword arguments are supported.
-`post()` returns acceptance. `submit()` returns completion with a `None` result;
-the predefined callback's return value is discarded. Callable exceptions reach
-that completion future.
+`post()` returns acceptance and discards the callback's result. `submit()` returns
+a future containing its result or exception. A callback returning `None` provides
+completion only. Returned objects are retained by reference, without implicit
+copying, and remain available through the future after the instance is closed.
 
 ## DeferredExecutor
 
@@ -130,7 +132,7 @@ latest = DeferredExecutor(
 | Method | Result and semantics |
 |---|---|
 | `post(...)` | `bool`: whether the invocation entered the queue |
-| `submit(...)` | `SubmissionFuture[R]`; typed callbacks return `SubmissionFuture[None]` |
+| `submit(...)` | `SubmissionFuture[R]` containing the callback or task result |
 | `pending()` | Number of queued invocations, excluding extracted/running work |
 | `clear()` | Cancel queued work and return its count; continue accepting work |
 | `close()` | Cancel pending work, reject submissions and deregister |
@@ -247,7 +249,8 @@ The separate `ros2_deferred_examples` package contains:
 - `deferred_python`: typed and zero-argument callbacks, keyword arguments,
   external-thread submission, callback groups, futures and KeepLatest.
 - `class_node_python`: a `Node` subclass storing `DeferredCallback(self,
-  self.process, ...)` and a `DeferredExecutor` as members, with explicit cleanup.
+  self.process, ...)` and a `DeferredExecutor` as members, returning results from
+  both APIs with explicit cleanup.
 - `result_python`: a task returning a typed `Summary` dataclass through
   `future.result()`.
 

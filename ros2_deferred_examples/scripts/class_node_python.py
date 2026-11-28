@@ -25,9 +25,10 @@ class ProcessingNode(Node):
         # attached to this node, not a ROS executor or additional worker threads.
         self.deferred_tasks = DeferredExecutor(self, self.group)
 
-    def process(self, identifier: int, *, name: str) -> None:
+    def process(self, identifier: int, *, name: str) -> int:
         self.processed = identifier
         self.get_logger().info(f'{identifier}: {name}')
+        return self.processed
 
     def close(self) -> None:
         self.deferred_callback.close()
@@ -41,15 +42,16 @@ def main(args=None):
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:
-        # Calls the predefined node.process(42, name=...). This future reports
-        # completion only; DeferredCallback.submit discards callback return values.
+        # Calls the predefined node.process(42, name=...). The future contains
+        # the integer returned by that method, whose callable was bound once.
         completed = node.deferred_callback.submit(42, name='class example')
         deadline = monotonic() + 5.0
         while not completed.done() and monotonic() < deadline:
             executor.spin_once(timeout_sec=0.05)
-        completed.result(timeout=0)  # None on success; raises if process failed.
-        # Choose the callable for this task. DeferredExecutor.submit preserves
-        # its return value: this future contains the integer node.processed.
+        processed = completed.result(timeout=0)  # Raises if process failed.
+        node.get_logger().info(f'Callback result: {processed}')
+        # Choose a callable for this task. Its future also preserves the result;
+        # DeferredExecutor accepts the callable on each submission.
         result = node.deferred_tasks.submit(lambda: node.processed)
         while not result.done() and monotonic() < deadline:
             executor.spin_once(timeout_sec=0.05)

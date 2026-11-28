@@ -9,12 +9,17 @@
 #include <type_traits>
 #include <utility>
 #include "rclcpp_deferred/deferred_executor.hpp"
+#include "rclcpp_deferred/detail/callback_signature.hpp"
 
 namespace rclcpp_deferred
 {
-/// Reusable typed callback. Argument types are owned values, never implicit references.
-template<class... Args>
-class DeferredCallback
+/// Reusable callback described by its complete R(Args...) function signature.
+template<class Signature>
+class DeferredCallback;
+
+/// Own typed arguments and preserve the predefined callback's result in submit().
+template<class R, class... Args>
+class DeferredCallback<R(Args...)>
 {
   static_assert((std::is_same_v<Args, std::decay_t<Args>> && ...),
     "DeferredCallback argument types must be decayed value types; use std::ref explicitly");
@@ -26,22 +31,27 @@ public:
     QueueOptions options = {}, ErrorHandler handler = {})
   : executor_(std::forward<NodeT>(node), std::move(group), options, std::move(handler))
   {
-    static_assert(std::is_invocable_v<std::decay_t<F> &, Args...>, "incompatible callback signature");
+    static_assert(std::is_invocable_r_v<R, std::decay_t<F> &, Args...>,
+      "incompatible callback signature");
     auto function = std::make_shared<std::decay_t<F>>(std::forward<F>(callback));
-    callback_ = std::make_shared<std::function<void(Args...)>>(
-      [function = std::move(function)](Args... args) {
-        std::invoke(*function, std::move(args)...);
+    callback_ = std::make_shared<std::function<R(Args...)>>(
+      [function = std::move(function)](Args... args) -> R {
+        if constexpr (std::is_void_v<R>) {
+          std::invoke(*function, std::move(args)...);
+        } else {
+          return std::invoke(*function, std::move(args)...);
+        }
       });
   }
 
-  /// Construct owned Args from forwarded values, then move them into the callback.
+  /// Construct owned Args from forwarded values; discard the callback's result.
   template<class... Values>
   bool post(Values && ... values)
   {return executor_.post(invocation(std::forward<Values>(values)...));}
 
-  /// Schedule the predefined callback and observe completion (a void result).
+  /// Return a future containing the callback's result or exception, including void.
   template<class... Values>
-  Submission<void> submit(Values && ... values)
+  Submission<R> submit(Values && ... values)
   {return executor_.submit(invocation(std::forward<Values>(values)...));}
 
   /// Return pending invocations, excluding extracted/running work.
@@ -57,19 +67,21 @@ private:
   {
     static_assert(sizeof...(Values) == sizeof...(Args), "wrong argument count");
     return [callback = callback_, args = std::tuple<Args...>(std::forward<Values>(values)...)]()
-           mutable {std::apply(*callback, std::move(args));};
+           mutable -> R {return std::apply(*callback, std::move(args));};
   }
   DeferredExecutor executor_;
-  std::shared_ptr<std::function<void(Args...)>> callback_;
+  std::shared_ptr<std::function<R(Args...)>> callback_;
 };
 
-/// Create a typed callback and register it with a node, including during construction.
+/// Infer the signature and register a callback, including during node construction.
+/** Optional explicit Args select an invocation of a generic or overloaded callable. */
 template<class... Args, class NodeT, class F>
 auto create_deferred_callback(
   NodeT && node, F && callback, rclcpp::CallbackGroup::SharedPtr group = nullptr,
   QueueOptions options = {}, ErrorHandler handler = {})
 {
-  return std::make_shared<DeferredCallback<Args...>>(
+  using Signature = typename detail::CallbackSignatureFor<std::decay_t<F>, Args...>::type;
+  return std::make_shared<DeferredCallback<Signature>>(
     std::forward<NodeT>(node), std::forward<F>(callback), std::move(group), options, std::move(handler));
 }
 }  // namespace rclcpp_deferred

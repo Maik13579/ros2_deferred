@@ -14,13 +14,13 @@ int main(int argc, char ** argv)
   auto node = std::make_shared<rclcpp::Node>("deferred_example");
   auto group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   // A DeferredCallback binds a function once; post() supplies its arguments.
-  auto basic = rclcpp_deferred::create_deferred_callback<>(
+  auto basic = rclcpp_deferred::create_deferred_callback(
     node, [node]() {RCLCPP_INFO(node->get_logger(), "Deferred callback");}, group);
-  auto typed = rclcpp_deferred::create_deferred_callback<int, std::string>(
+  auto typed = rclcpp_deferred::create_deferred_callback(
     node, [node](int id, const std::string & name) {
       RCLCPP_INFO(node->get_logger(), "%d: %s", id, name.c_str());
     }, group);
-  auto owned = rclcpp_deferred::create_deferred_callback<std::unique_ptr<std::vector<double>>>(
+  auto owned = rclcpp_deferred::create_deferred_callback(
     node, [node](std::unique_ptr<std::vector<double>> values) {
       RCLCPP_INFO(node->get_logger(), "Received %zu owned values", values->size());
     }, group);

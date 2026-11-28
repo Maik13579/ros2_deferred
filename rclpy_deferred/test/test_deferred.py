@@ -294,7 +294,7 @@ def test_context_manager_and_synchronous_callable_validation(ros):
     with DeferredCallback(node, lambda: 7) as callback:
         future = callback.submit()
         spin_until(executor, future.done)
-        assert future.result(timeout=0) is None
+        assert future.result(timeout=0) == 7
 
 
 def test_shutdown_future_done_callback_can_submit_without_context_lock_deadlock(ros):

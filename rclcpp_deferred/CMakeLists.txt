@@ -21,7 +21,9 @@ install(FILES README.md ../LICENSE DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_deferred test/test_deferred.cpp test/test_concurrency.cpp test/test_events.cpp TIMEOUT 90)
+  ament_add_gtest(test_deferred
+    test/test_deferred.cpp test/test_callback_results.cpp test/test_signature_deduction.cpp
+    test/test_concurrency.cpp test/test_events.cpp TIMEOUT 90)
   target_link_libraries(test_deferred ${PROJECT_NAME})
 endif()
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET NAMESPACE rclcpp_deferred::)

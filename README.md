@@ -17,8 +17,8 @@ communication. The application supplies the node and spins its executor.
   node examples in both languages. Examples are separate from the library packages.
 
 `DeferredCallback` repeatedly schedules one predefined function. `DeferredExecutor`
-accepts a callable per task and preserves its return value through `submit()`.
-Both rely on the application's ROS executor to run the work.
+accepts a callable per task. Both preserve return values through `submit()` and
+rely on the application's ROS executor to run the work.
 
 Each instance owns a thread-safe queue and a guard condition. Guard conditions
 wake the executor; the queue retains invocations even when notifications merge.
@@ -31,23 +31,29 @@ Python requires a wait-set-based executor.
 #include <rclcpp_deferred/rclcpp_deferred.hpp>
 
 // node is a ROS node reference, pointer or shared_ptr.
-auto callback = rclcpp_deferred::create_deferred_callback<int, std::string>(
-  node, [](int id, const std::string & name) { process(id, name); });
-bool accepted = callback->post(42, "example");
+auto callback = rclcpp_deferred::create_deferred_callback(
+  node, [](int id, const std::string & name) { return name + ": " + std::to_string(id); });
+bool accepted = callback->post(42, "example");  // Discards the callback's result.
+auto description = callback->submit(42, "example");  // Submission<std::string>.
 
 auto tasks = rclcpp_deferred::create_deferred_executor(node);
 auto future = tasks->submit([] { return 42; });
-// Once execution completes: future.get(). Immediate acceptance: future.accepted.
+// After execution: description.get() == "example: 42"; future.get() == 42.
 ```
 
 ```python
 from rclpy_deferred import DeferredCallback, DeferredExecutor
 
-callback = DeferredCallback(node, process)
-accepted = callback.post(42, name='example')
+def describe(identifier: int, *, name: str) -> str:
+    return f'{name}: {identifier}'
+
+callback = DeferredCallback(node, describe)
+accepted = callback.post(42, name='example')  # Discards the callback's result.
+description = callback.submit(42, name='example')  # SubmissionFuture[str].
 tasks = DeferredExecutor(node)
 future = tasks.submit(lambda: 42)
-# Once execution completes: future.result(). Immediate acceptance: future.accepted.
+# After execution: description.result() == 'example: 42'; future.result() == 42.
+# Immediate acceptance: description.accepted and future.accepted.
 ```
 
 Queues default to unbounded `KeepAll`. `DropOldest`, `DropNewest` and `KeepLatest`

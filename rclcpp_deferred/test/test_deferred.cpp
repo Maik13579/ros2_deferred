@@ -176,7 +176,7 @@ TEST_F(DeferredTest, ComponentStyleConstructionAndNodeBeforeOwnerDestruction)
   {
     explicit Component(const rclcpp::NodeOptions & options) : Node("component", options)
     {callback = rd::create_deferred_callback<>(this, []() {});}
-    std::shared_ptr<rd::DeferredCallback<>> callback;
+    std::shared_ptr<rd::DeferredCallback<void()>> callback;
   };
   auto component = std::make_shared<Component>(rclcpp::NodeOptions().context(context));
   auto callback = component->callback;

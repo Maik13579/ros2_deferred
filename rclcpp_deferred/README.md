@@ -7,18 +7,18 @@ Lyrical, using standard wait-set-based or supported event-based executors.
 
 ## Which API to use
 
-Use `DeferredCallback<Args...>` when one function handles a recurring kind of
+Use `DeferredCallback<R(Args...)>` when one function handles a recurring kind of
 work: processing frames, applying updates or handling events from an external
 producer. Bind that function once; each submission supplies its arguments.
 
-Use `DeferredExecutor` when each task may call a different function, or when you
-need the function's return value. Supply the callable with each submission.
+Use `DeferredExecutor` when each task may call a different function. Supply the
+callable with each submission. Both APIs preserve return values through `submit()`.
 
-| Operation | `DeferredCallback<Args...>` | `DeferredExecutor` |
+| Operation | `DeferredCallback<R(Args...)>` | `DeferredExecutor` |
 |---|---|---|
 | Function selection | Once, during construction | On every submission |
 | Fire and forget | `callback->post(args...)` | `tasks->post(function, args...)` |
-| Future | `callback->submit(args...)`: void completion | `tasks->submit(function, args...)`: callable's return value |
+| Future | `callback->submit(args...)`: callback's return value | `tasks->submit(function, args...)`: callable's return value |
 
 Both use the same queue and callback-group integration. `DeferredExecutor` is a
 task submission interface, not a ROS executor: the application's
@@ -27,7 +27,7 @@ event executor runs the work. Neither utility starts worker threads.
 
 ## DeferredCallback
 
-`DeferredCallback<Args...>` stores a predefined callable and accepts any number of
+`DeferredCallback<R(Args...)>` stores a predefined callable and accepts any number of
 typed arguments, including none. Factory functions register the internal waitable
 with the node and selected callback group. Node references, pointers and
 `shared_ptr`s are accepted; passing `this` works in a composable node constructor
@@ -35,20 +35,45 @@ without `shared_from_this()`.
 
 ```cpp
 auto group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-auto callback = rclcpp_deferred::create_deferred_callback<int, std::string>(
+auto callback = rclcpp_deferred::create_deferred_callback(
   node,
-  [](int id, const std::string & name) { process(id, name); },
+  [](int id, const std::string & name) { return name + ": " + std::to_string(id); },
   group);
 
 bool accepted = callback->post(42, "example");
-auto completion = callback->submit(43, "next");  // Submission<void>
+auto result = callback->submit(43, "next");  // Submission<std::string>
+// After executor execution: result.get() == "next: 43".
 ```
 
 `Args...` must be decayed value types. `post(Values&&...)` and `submit(Values&&...)`
 construct owned `Args...` using perfect forwarding. Argument count and callable
-compatibility are checked at compile time. The callback's return value is
-ignored; `submit()` reports completion with a void result. The predefined callable
-may itself be move-only.
+compatibility are checked at compile time. The factory infers argument types and
+`R` from ordinary functions and lambdas, including `void` and move-only results.
+Argument types are decayed for owned storage: a `const std::string &` parameter
+produces an owned `std::string` argument. `submit()` returns
+`Submission<R>` containing the result or exception. `post()` discards the result
+and returns acceptance. The predefined callable may itself be move-only.
+
+Explicit declarations use the complete function signature:
+
+```cpp
+std::shared_ptr<rclcpp_deferred::DeferredCallback<std::string(int, std::string)>> callback;
+std::shared_ptr<rclcpp_deferred::DeferredCallback<void()>> notification;
+```
+
+Generic lambdas and overloaded function objects have no unique argument list.
+Supply explicit owned argument types to select an invocation:
+
+```cpp
+auto twice = rclcpp_deferred::create_deferred_callback<int>(
+  node, [](auto value) { return value * 2; });
+auto result = twice->submit(21);  // Submission<int>
+```
+
+A generic or overloaded callable invocable without arguments also supports the
+zero-argument factory form. Bind member functions to an instance through a lambda
+before using deduction. C++ member variables require a declared type; the factory
+return type can be inferred with `auto` for local variables.
 
 ## DeferredExecutor
 
@@ -92,7 +117,7 @@ auto latest = rclcpp_deferred::create_deferred_executor(
 | Method | Result and semantics |
 |---|---|
 | `post(...)` | `bool`: whether this invocation was accepted |
-| `submit(...)` | `Submission<R>` for tasks; `Submission<void>` for typed callbacks |
+| `submit(...)` | `Submission<R>` containing the callback or task result |
 | `pending()` | Queue size, excluding extracted/running invocations |
 | `clear()` | Cancel queued invocations; return their count; keep accepting work |
 | `close()` | Cancel queued invocations, reject further work and deregister |
@@ -111,7 +136,7 @@ or copies them into longer-lived storage. Passing a pointer does not extend the
 pointed object's lifetime.
 
 ```cpp
-auto consume = rclcpp_deferred::create_deferred_callback<std::unique_ptr<LargeObject>>(
+auto consume = rclcpp_deferred::create_deferred_callback(
   node, [](std::unique_ptr<LargeObject> object) { process(std::move(object)); }, group);
 auto object = std::make_unique<LargeObject>();
 consume->post(std::move(object));  // Transfers ownership without copying contents.
@@ -127,7 +152,10 @@ clear it explicitly or capture a `weak_ptr` instead.
 
 `Submission<R>` contains public `bool accepted` and `std::future<R> future`, plus
 `get()`, `wait()`, `wait_for()` and `valid()` convenience methods. It is move-only.
-Use `.future` for APIs requiring an actual `std::future`.
+Use `.future` for APIs requiring an actual `std::future`. For both classes,
+`R = void` provides completion only. `get()` transfers move-only results to the
+caller. Reference results borrow their referent; its lifetime remains the caller's
+responsibility. Do not return references to invocation-owned arguments.
 
 - Callable exceptions from `submit()` are stored in the future.
 - Rejected submissions complete immediately with `TaskRejected`.
@@ -223,7 +251,8 @@ The separate `ros2_deferred_examples` package contains:
 - `deferred_cpp`: typed/zero-argument callbacks, an external producer, futures,
   callback groups, KeepLatest and ownership transfer of a million-element vector.
 - `class_node_cpp`: a node subclass with member-owned scheduling created using
-  `this` in its constructor, suitable for the same pattern in components.
+  `this` in its constructor, returning values from both bound callbacks and tasks.
+  The same pattern applies to components.
 - `result_cpp`: an event-executor task returning a `Summary` struct through its
   future, with `unique_ptr` input ownership.
 
