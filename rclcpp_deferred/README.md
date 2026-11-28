@@ -193,8 +193,14 @@ sets concurrently.
 shared-thread timer configuration. Its callbacks run serially. Enabling separate
 timer execution can bypass callback-group exclusion in that upstream executor;
 use the default configuration when deferred work shares state with timers.
-Lyrical's `rclcpp::executors::EventsCBGExecutor` uses the same listener integration
-and provides callback-group-aware multithreading.
+Where available, `rclcpp::executors::EventsCBGExecutor` uses the same listener
+integration and provides callback-group-aware multithreading. Some released
+versions, including Jazzy rclcpp 28.1.23, can delay newly ready reentrant work
+until an already running callback in the group finishes. This upstream executor
+limitation also affects native ROS callbacks. Use `MultiThreadedExecutor` when
+that overlap is required, or an rclcpp build containing the
+[upstream reentrant wakeup fix](https://github.com/ros2/rclcpp/pull/3431).
+
 Event executors register `set_on_ready_callback()` and consume entity 0 through
 `take_data_by_entity_id()`. Notifications coalesce to one outstanding event,
 then execution rearms queued work before invoking user code. The listener is

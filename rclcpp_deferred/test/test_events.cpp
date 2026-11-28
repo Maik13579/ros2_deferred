@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "test_support.hpp"
 #include <atomic>
+#include <optional>
 #include <vector>
 #include <rclcpp/contexts/default_context.hpp>
 #include <rclcpp/experimental/executors/events_executor/events_executor.hpp>
@@ -48,6 +49,60 @@ protected:
     while (!predicate() && std::chrono::steady_clock::now() < deadline) {events->spin_once(20ms);}
     return predicate();
   }
+#ifdef DEFERRED_HAS_EVENTS_CBG
+  /// Probe the executor using only native ROS timers, independently of this library.
+  std::optional<bool> native_reentrant_overlap()
+  {
+    auto options = rclcpp::NodeOptions().context(context);
+    options.enable_rosout(false).start_parameter_services(false).start_parameter_event_publisher(false);
+    auto probe_node = std::make_shared<rclcpp::Node>("native_reentrant_probe", options);
+    auto group = probe_node->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
+    rclcpp::executors::EventsCBGExecutor probe_executor(executor_options, 4);
+    probe_executor.add_node(probe_node);
+    std::promise<void> entered, release, second_ran, second_requested;
+    auto started = entered.get_future();
+    auto gate = release.get_future().share();
+    auto second_done = second_ran.get_future();
+    auto second_was_requested = second_requested.get_future();
+    std::promise<std::optional<bool>> result;
+    auto first_done = result.get_future();
+    rclcpp::TimerBase::SharedPtr first, second;
+    first = probe_node->create_wall_timer(1ms, [&]() {
+      first->cancel();
+      entered.set_value();
+      // Start the overlap deadline only after the second timer was armed.
+      if (second_was_requested.wait_for(5s) == std::future_status::ready) {
+        result.set_value(gate.wait_for(1s) == std::future_status::ready);
+      } else {
+        result.set_value(std::nullopt);
+      }
+    }, group, false);
+    second = probe_node->create_wall_timer(1ms, [&]() {
+      second->cancel();
+      release.set_value();
+      second_ran.set_value();
+    }, group, false);
+    std::optional<bool> overlaps;
+    {
+      SpinThread spinning(probe_executor);
+      first->reset();
+      if (started.wait_for(5s) == std::future_status::ready) {
+        second->reset();
+        second_requested.set_value();
+        if (first_done.wait_for(5s) == std::future_status::ready &&
+          second_done.wait_for(5s) == std::future_status::ready)
+        {
+          overlaps = first_done.get();
+        }
+      }
+    }
+    // Join the probe workers before destroying callback captures or timer handles.
+    first->cancel();
+    second->cancel();
+    probe_executor.remove_node(probe_node);
+    return overlaps;
+  }
+#endif
   std::unique_ptr<rclcpp::Executor> events;
 };
 
@@ -161,6 +216,17 @@ TEST_P(EventTest, CloseDuringExecutionCancelsPendingAndPreservesRunningResult)
 TEST_P(EventTest, ReentrantGroupOverlapsOnCallbackGroupEventsExecutor)
 {
   if (!GetParam()) {return;}  // The legacy events executor is single-threaded.
+  // Released EventsCBGExecutor versions can lose the wakeup for new reentrant
+  // work while another callback runs (upstream rclcpp #3426 / Jazzy #3431).
+  // Confirm that limitation with two native ROS timers, without deferred tasks.
+  // Skip only if both native callbacks finish but cannot overlap. An incomplete
+  // probe fails; a working native executor must pass the deferred assertions below.
+  const auto native_overlap = native_reentrant_overlap();
+  ASSERT_TRUE(native_overlap.has_value()) << "Native ROS timer probe did not complete";
+  if (!native_overlap.value()) {
+    GTEST_SKIP() << "Upstream EventsCBGExecutor cannot overlap native reentrant callbacks; "
+                 << "requires the rclcpp reentrant wakeup fix (#3426 / #3431)";
+  }
   auto group = node->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
   auto tasks = rd::create_deferred_executor(node, group);
   std::promise<void> entered;
